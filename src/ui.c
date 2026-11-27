@@ -4,6 +4,7 @@
 #include "ui.h"
 #include "parser.h"
 #include "gemini.h"
+#include "safety.h"
 
 static WINDOW *chat_win, *input_win, *status_win;
 
@@ -19,8 +20,6 @@ void ui_init(void) {
     init_pair(2, COLOR_YELLOW, -1);
     init_pair(3, COLOR_GREEN, -1);
 
-    // Maus aktivieren – ALL_MOUSE_EVENTS enthält Bewegungen NICHT,
-    // REPORT_MOUSE_POSITION ist separat nötig [citation:1][citation:2]
     mousemask(ALL_MOUSE_EVENTS | REPORT_MOUSE_POSITION, NULL);
     mouseinterval(0);
 
@@ -32,7 +31,7 @@ void ui_init(void) {
 
     scrollok(chat_win, TRUE);
     keypad(input_win, TRUE);
-    wtimeout(input_win, 50); // nicht-blockierend für Streaming
+    wtimeout(input_win, 50);
 
     wbkgd(status_win, COLOR_PAIR(1));
     mvwprintw(status_win, 0, 0, " SnowFox AI – bereit ");
@@ -70,29 +69,24 @@ void ui_loop(const char *api_key) {
         if (ch == KEY_MOUSE) {
             MEVENT ev;
             if (getmouse(&ev) == OK) {
-                // Klick auf Eingabezeile fokussiert sie
                 if (wenclose(input_win, ev.y, ev.x)) {
-                    // Cursor in Eingabezeile – nichts weiter nötig
+                    /* Fokus bleibt in der Eingabezeile */
                 }
-                // Klick auf Chat-Bereich: Scroll-Logik könnte hier kommen
             }
         } else if (ch == '\n' || ch == KEY_ENTER) {
             if (idx == 0) continue;
             input[idx] = '\0';
             ui_append_chat(input);
 
-            // Parser prüfen: KI-Befehl oder normale Nachricht?
             ParsedCommand cmd = parse_ai_response(input);
             if (cmd.type == CMD_RUN) {
                 if (safety_check(cmd.arg)) {
                     ui_set_status("Führe Befehl aus…");
-                    // system() – später durch popen mit Ausgabe-Capture ersetzen
                     system(cmd.arg);
                 } else {
                     ui_append_chat("[BLOCKIERT] Befehl aus Sicherheitsgründen abgelehnt.");
                 }
             } else {
-                // Normale Chat-Nachricht → an Gemini senden (Streaming)
                 ui_set_status("Warte auf Gemini…");
                 gemini_stream_chat(api_key, input, ui_append_chat);
                 ui_set_status("Bereit");
