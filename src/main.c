@@ -1,12 +1,14 @@
 #include <locale.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <ncurses.h>
 #include "ui.h"
 #include "gemini.h"
 #include "parser.h"
 
-int main(int argc, char **argv) {
+int main(void) {
     setlocale(LC_ALL, "");
-    // API-Key aus Umgebungsvariable lesen
+
     const char *api_key = getenv("GEMINI_API_KEY");
     if (!api_key) {
         fprintf(stderr, "GEMINI_API_KEY nicht gesetzt\n");
