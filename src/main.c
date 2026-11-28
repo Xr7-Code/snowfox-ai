@@ -12,6 +12,7 @@ int main(void) {
 
     char api_key[256];
     char model[64];
+    
     config_get_api_key(api_key, sizeof(api_key));
     config_get_model(model, sizeof(model));
 
