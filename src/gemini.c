@@ -5,10 +5,21 @@
 #include "gemini.h"
 #include "cJSON.h"
 
+#define SYSTEM_PROMPT \
+    "You are SnowFox AI, an agentic terminal assistant. " \
+    "When you need to run a shell command on the host system, output exactly: run 'command' " \
+    "(single quotes, one command per line). " \
+    "When you need to create a file, output exactly: create-canvas mode:code 'file content'. " \
+    "Always explain what you are doing before issuing a command."
+
+/* ── streaming accumulation buffer ─────────────────────────────────────── */
 struct StreamBuf {
     char *data;
     size_t len;
     chunk_cb cb;
+    /* accumulate the full AI reply for history */
+    char *reply;
+    size_t reply_len;
 };
 
 struct MemoryBuf {
@@ -16,6 +27,36 @@ struct MemoryBuf {
     size_t len;
 };
 
+/* ── GeminiContext ──────────────────────────────────────────────────────── */
+void gemini_context_init(GeminiContext *ctx) {
+    ctx->messages = NULL;
+    ctx->count    = 0;
+    ctx->capacity = 0;
+}
+
+void gemini_context_add(GeminiContext *ctx, const char *role, const char *content) {
+    if (ctx->count >= ctx->capacity) {
+        int new_cap = ctx->capacity == 0 ? 8 : ctx->capacity * 2;
+        ctx->messages = realloc(ctx->messages, new_cap * sizeof(GeminiMessage));
+        ctx->capacity = new_cap;
+    }
+    ctx->messages[ctx->count].role    = strdup(role);
+    ctx->messages[ctx->count].content = strdup(content);
+    ctx->count++;
+}
+
+void gemini_context_free(GeminiContext *ctx) {
+    for (int i = 0; i < ctx->count; i++) {
+        free(ctx->messages[i].role);
+        free(ctx->messages[i].content);
+    }
+    free(ctx->messages);
+    ctx->messages = NULL;
+    ctx->count    = 0;
+    ctx->capacity = 0;
+}
+
+/* ── curl write callbacks ───────────────────────────────────────────────── */
 static size_t write_cb(void *ptr, size_t size, size_t nmemb, void *userdata) {
     struct StreamBuf *sb = userdata;
     size_t total = size * nmemb;
@@ -33,14 +74,21 @@ static size_t write_cb(void *ptr, size_t size, size_t nmemb, void *userdata) {
             if (root) {
                 cJSON *cands = cJSON_GetObjectItem(root, "candidates");
                 if (cands && cJSON_IsArray(cands)) {
-                    cJSON *c0 = cJSON_GetArrayItem(cands, 0);
+                    cJSON *c0      = cJSON_GetArrayItem(cands, 0);
                     cJSON *content = cJSON_GetObjectItem(c0, "content");
-                    cJSON *parts = cJSON_GetObjectItem(content, "parts");
+                    cJSON *parts   = cJSON_GetObjectItem(content, "parts");
                     if (parts && cJSON_IsArray(parts)) {
-                        cJSON *p0 = cJSON_GetArrayItem(parts, 0);
+                        cJSON *p0   = cJSON_GetArrayItem(parts, 0);
                         cJSON *text = cJSON_GetObjectItem(p0, "text");
-                        if (text && text->valuestring && sb->cb)
-                            sb->cb(text->valuestring);
+                        if (text && text->valuestring) {
+                            if (sb->cb) sb->cb(text->valuestring);
+                            /* accumulate reply */
+                            size_t tlen = strlen(text->valuestring);
+                            sb->reply = realloc(sb->reply, sb->reply_len + tlen + 1);
+                            memcpy(sb->reply + sb->reply_len, text->valuestring, tlen);
+                            sb->reply_len += tlen;
+                            sb->reply[sb->reply_len] = '\0';
+                        }
                     }
                 }
                 cJSON_Delete(root);
@@ -48,7 +96,7 @@ static size_t write_cb(void *ptr, size_t size, size_t nmemb, void *userdata) {
         }
         line = nl + 1;
     }
-    size_t rest = sb->len - (line - sb->data);
+    size_t rest = sb->len - (size_t)(line - sb->data);
     memmove(sb->data, line, rest);
     sb->len = rest;
     sb->data[sb->len] = '\0';
@@ -65,7 +113,10 @@ static size_t write_memory_cb(void *ptr, size_t size, size_t nmemb, void *userda
     return total;
 }
 
-int gemini_stream_chat(const char *api_key, const char *model, const char *prompt, chunk_cb on_chunk) {
+/* ── gemini_stream_chat ─────────────────────────────────────────────────── */
+int gemini_stream_chat(const char *api_key, const char *model,
+                       GeminiContext *ctx, const char *prompt,
+                       chunk_cb on_chunk) {
     if (!api_key || strlen(api_key) == 0) {
         on_chunk("\n[Error: No API Key set. Type /providers to set one.]\n");
         return -1;
@@ -75,6 +126,9 @@ int gemini_stream_chat(const char *api_key, const char *model, const char *promp
         return -1;
     }
 
+    /* add user turn to context */
+    gemini_context_add(ctx, "user", prompt);
+
     CURL *curl = curl_easy_init();
     if (!curl) return -1;
 
@@ -83,20 +137,34 @@ int gemini_stream_chat(const char *api_key, const char *model, const char *promp
         "https://generativelanguage.googleapis.com/v1beta/models/%s:streamGenerateContent?alt=sse",
         model);
 
+    /* build JSON body with system instruction + full history */
     cJSON *root = cJSON_CreateObject();
-    cJSON *contents = cJSON_AddArrayToObject(root, "contents");
-    cJSON *c0 = cJSON_CreateObject();
-    cJSON_AddStringToObject(c0, "role", "user");
-    cJSON *parts = cJSON_AddArrayToObject(c0, "parts");
-    cJSON *p0 = cJSON_CreateObject();
-    cJSON_AddStringToObject(p0, "text", prompt);
-    cJSON_AddItemToArray(parts, p0);
-    cJSON_AddItemToArray(contents, c0);
-    char *body = cJSON_PrintUnformatted(root);
 
-    struct StreamBuf sb = {NULL, 0, on_chunk};
-    
-    // Headers: Content-Type und x-goog-api-key
+    /* system instruction */
+    cJSON *sys = cJSON_CreateObject();
+    cJSON *sys_parts = cJSON_AddArrayToObject(sys, "parts");
+    cJSON *sp0 = cJSON_CreateObject();
+    cJSON_AddStringToObject(sp0, "text", SYSTEM_PROMPT);
+    cJSON_AddItemToArray(sys_parts, sp0);
+    cJSON_AddItemToObject(root, "systemInstruction", sys);
+
+    /* contents: all history messages */
+    cJSON *contents = cJSON_AddArrayToObject(root, "contents");
+    for (int i = 0; i < ctx->count; i++) {
+        cJSON *msg   = cJSON_CreateObject();
+        cJSON_AddStringToObject(msg, "role", ctx->messages[i].role);
+        cJSON *parts = cJSON_AddArrayToObject(msg, "parts");
+        cJSON *p0    = cJSON_CreateObject();
+        cJSON_AddStringToObject(p0, "text", ctx->messages[i].content);
+        cJSON_AddItemToArray(parts, p0);
+        cJSON_AddItemToArray(contents, msg);
+    }
+
+    char *body = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+
+    struct StreamBuf sb = {NULL, 0, on_chunk, NULL, 0};
+
     struct curl_slist *hdrs = NULL;
     hdrs = curl_slist_append(hdrs, "Content-Type: application/json");
     char auth_hdr[512];
@@ -113,33 +181,44 @@ int gemini_stream_chat(const char *api_key, const char *model, const char *promp
     long http_code = 0;
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http_code);
 
-    if (res != CURLE_OK) {
-        on_chunk("\n[Network error]\n");
-    } else if (http_code != 200) {
-        on_chunk("\n[API Error Details]: ");
-        if (sb.data) on_chunk(sb.data);
-        on_chunk("\n");
+    int ok = (res == CURLE_OK && http_code == 200);
+
+    if (!ok) {
+        if (res != CURLE_OK)
+            on_chunk("\n[Network error]\n");
+        else {
+            on_chunk("\n[API Error]: ");
+            if (sb.data) on_chunk(sb.data);
+            on_chunk("\n");
+        }
+        /* remove the user turn we just added since request failed */
+        free(ctx->messages[ctx->count - 1].role);
+        free(ctx->messages[ctx->count - 1].content);
+        ctx->count--;
+    } else {
+        /* store model reply in context */
+        if (sb.reply && sb.reply_len > 0)
+            gemini_context_add(ctx, "model", sb.reply);
     }
 
     free(body);
     free(sb.data);
-    cJSON_Delete(root);
+    free(sb.reply);
     curl_slist_free_all(hdrs);
     curl_easy_cleanup(curl);
-    return (res == CURLE_OK && http_code == 200) ? 0 : -1;
+    return ok ? 0 : -1;
 }
 
+/* ── gemini_list_models ─────────────────────────────────────────────────── */
 int gemini_list_models(const char *api_key, char models[][64], int max_models) {
     if (!api_key || strlen(api_key) == 0) return 0;
 
     CURL *curl = curl_easy_init();
     if (!curl) return 0;
 
-    char url[512] = "https://generativelanguage.googleapis.com/v1beta/models";
-
+    const char *url = "https://generativelanguage.googleapis.com/v1beta/models";
     struct MemoryBuf mb = {NULL, 0};
-    
-    // Header mit x-goog-api-key
+
     struct curl_slist *hdrs = NULL;
     char auth_hdr[512];
     snprintf(auth_hdr, sizeof(auth_hdr), "x-goog-api-key: %s", api_key);
@@ -153,33 +232,30 @@ int gemini_list_models(const char *api_key, char models[][64], int max_models) {
     CURLcode res = curl_easy_perform(curl);
     long http_code = 0;
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http_code);
-    
+
     int count = 0;
     if (res == CURLE_OK && http_code == 200 && mb.data) {
         cJSON *root = cJSON_Parse(mb.data);
         if (root) {
-            cJSON *models_array = cJSON_GetObjectItem(root, "models");
-            if (models_array && cJSON_IsArray(models_array)) {
+            cJSON *arr = cJSON_GetObjectItem(root, "models");
+            if (arr && cJSON_IsArray(arr)) {
                 cJSON *item = NULL;
-                cJSON_ArrayForEach(item, models_array) {
+                cJSON_ArrayForEach(item, arr) {
                     cJSON *methods = cJSON_GetObjectItem(item, "supportedGenerationMethods");
-                    cJSON *name = cJSON_GetObjectItem(item, "name");
-                    
+                    cJSON *name    = cJSON_GetObjectItem(item, "name");
                     if (methods && cJSON_IsArray(methods) && name && cJSON_IsString(name)) {
                         int supports_gen = 0;
                         cJSON *method = NULL;
                         cJSON_ArrayForEach(method, methods) {
-                            if (method->valuestring && strcmp(method->valuestring, "generateContent") == 0) {
-                                supports_gen = 1;
-                                break;
+                            if (method->valuestring &&
+                                strcmp(method->valuestring, "generateContent") == 0) {
+                                supports_gen = 1; break;
                             }
                         }
                         if (supports_gen && count < max_models) {
-                            const char *m_name = strchr(name->valuestring, '/');
-                            if (m_name) m_name++;
-                            else m_name = name->valuestring;
-                            
-                            strncpy(models[count], m_name, 63);
+                            const char *m = strchr(name->valuestring, '/');
+                            m = m ? m + 1 : name->valuestring;
+                            strncpy(models[count], m, 63);
                             models[count][63] = '\0';
                             count++;
                         }
@@ -188,11 +264,8 @@ int gemini_list_models(const char *api_key, char models[][64], int max_models) {
             }
             cJSON_Delete(root);
         }
-    } else if (res == CURLE_OK && http_code != 200 && mb.data) {
-        // Debug-Ausgabe bei API-Fehler (kann später auskommentiert werden)
-        // fprintf(stderr, "Model List Error: %s\n", mb.data);
     }
-    
+
     free(mb.data);
     curl_slist_free_all(hdrs);
     curl_easy_cleanup(curl);

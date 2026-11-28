@@ -41,7 +41,7 @@ static void save_config_value(const char *key, const char *value) {
     char path[512];
     snprintf(path, sizeof(path), "%s/.config/snowfox/ai.conf", home);
     
-    char tmp_path[512];
+    char tmp_path[520];
     snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", path);
     
     FILE *in = fopen(path, "r");
@@ -87,7 +87,7 @@ void config_get_model(char *buf, size_t max_len) {
     get_config_value("model", buf, max_len);
     if (strlen(buf) == 0) {
         // Fallback, falls noch kein Modell ausgewählt wurde
-        snprintf(buf, max_len, "gemini-3.5-flash-lite");
+        snprintf(buf, max_len, "gemini-1.5-flash");
     }
 }
 
