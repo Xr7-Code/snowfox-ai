@@ -23,14 +23,34 @@ static void prompt_api_key(void) {
     mvwprintw(popup, 3, 2, "> ");
     wrefresh(popup);
     
-    echo();
-    curs_set(1);
     char key[256] = {0};
-    wgetnstr(popup, key, sizeof(key) - 1);
-    noecho();
-    curs_set(0);
+    int idx = 0;
+    int ch;
     
-    if (strcmp(key, "q") != 0 && strlen(key) > 0) {
+    // Manually read characters so Enter is always caught correctly
+    while (1) {
+        ch = wgetch(popup);
+        if (ch == '\n' || ch == '\r' || ch == KEY_ENTER) {
+            break;
+        } else if (ch == 27) { // ESC key
+            idx = 0; // Treat as cancel
+            break;
+        } else if (ch == KEY_BACKSPACE || ch == 127 || ch == 8) {
+            if (idx > 0) {
+                idx--;
+                key[idx] = '\0';
+                mvwprintw(popup, 3, 4, "%s ", key); // Clear char
+                wmove(popup, 3, 4 + idx);
+            }
+        } else if (ch >= 32 && ch < 127 && idx < (int)sizeof(key) - 1) {
+            key[idx++] = (char)ch;
+            key[idx] = '\0';
+            mvwprintw(popup, 3, 4, "%s", key);
+        }
+        wrefresh(popup);
+    }
+    
+    if (idx > 0 && strcmp(key, "q") != 0) {
         config_save_api_key(key);
         snprintf(api_key_buf, sizeof(api_key_buf), "%s", key);
         ui_set_status("API Key saved.");
@@ -40,6 +60,7 @@ static void prompt_api_key(void) {
     
     delwin(popup);
     touchwin(stdscr);
+    wrefresh(stdscr);
 }
 
 void ui_init(void) {
@@ -60,7 +81,6 @@ void ui_init(void) {
     int h, w;
     getmaxyx(stdscr, h, w);
     
-    // Give the input window 3 lines instead of 2
     chat_win  = newwin(h - 4, w, 0, 0);
     input_win = newwin(3, w, h - 4, 0);
     status_win = newwin(1, w, h - 1, 0);
@@ -76,7 +96,6 @@ void ui_init(void) {
 }
 
 void ui_append_chat(const char *text) {
-    // If the text doesn't start with a newline, we append it to the current line
     wprintw(chat_win, "%s", text);
     wrefresh(chat_win);
 }
@@ -89,6 +108,7 @@ void ui_set_status(const char *msg) {
 
 void ui_loop(const char *initial_api_key) {
     strncpy(api_key_buf, initial_api_key, sizeof(api_key_buf) - 1);
+    api_key_buf[sizeof(api_key_buf) - 1] = '\0';
     
     char input[1024] = {0};
     int idx = 0;
@@ -102,6 +122,7 @@ void ui_loop(const char *initial_api_key) {
         mvwprintw(input_win, 1, 2, "> %s", input);
         wrefresh(input_win);
         wmove(input_win, 1, 4 + idx);
+        wrefresh(input_win);
 
         int ch = wgetch(input_win);
         if (ch == ERR) continue;
@@ -113,32 +134,45 @@ void ui_loop(const char *initial_api_key) {
                     /* Focus remains here */
                 }
             }
-        } else if (ch == '\n' || ch == KEY_ENTER) {
+        } else if (ch == '\n' || ch == '\r' || ch == KEY_ENTER) {
             if (idx == 0) continue;
             input[idx] = '\0';
             
+            // Check for /providers command FIRST, before printing it to chat
+            if (strcmp(input, "/providers") == 0 || strcmp(input, "/api") == 0) {
+                idx = 0; 
+                input[0] = '\0';
+                werase(input_win);
+                wrefresh(input_win);
+                prompt_api_key();
+                // Force a redraw of the input box after the popup closes
+                touchwin(input_win);
+                wrefresh(input_win);
+                continue;
+            }
+
             // Print user message
             wprintw(chat_win, "You: %s\n", input);
             wrefresh(chat_win);
 
-            // Check for /providers command
-            if (strcmp(input, "/providers") == 0 || strcmp(input, "/api") == 0) {
-                prompt_api_key();
-            } else {
-                // Regular message
-                ui_set_status("Waiting for Gemini...");
-                wprintw(chat_win, "AI: ");
-                wrefresh(chat_win);
-                
-                // We need to pass a callback that just appends to the screen
-                gemini_stream_chat(api_key_buf, input, ui_append_chat);
-                
-                wprintw(chat_win, "\n\n");
-                wrefresh(chat_win);
-                ui_set_status("Ready");
-            }
-            idx = 0; input[0] = '\0';
-        } else if (ch == KEY_BACKSPACE || ch == 127) {
+            // Regular message
+            ui_set_status("Waiting for Gemini...");
+            wprintw(chat_win, "AI: ");
+            wrefresh(chat_win);
+            
+            gemini_stream_chat(api_key_buf, input, ui_append_chat);
+            
+            wprintw(chat_win, "\n\n");
+            wrefresh(chat_win);
+            ui_set_status("Ready");
+            
+            // Clear input AFTER processing the message
+            idx = 0; 
+            input[0] = '\0';
+            werase(input_win);
+            wrefresh(input_win);
+            
+        } else if (ch == KEY_BACKSPACE || ch == 127 || ch == 8) {
             if (idx > 0) input[--idx] = '\0';
         } else if (ch >= 32 && ch < 127 && idx < (int)sizeof(input) - 1) {
             input[idx++] = (char)ch;
