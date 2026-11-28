@@ -1,0 +1,3 @@
+CMD_NAME="ai"
+DESCRIPTION="Terminal AI chat with canvas and agentic commands"
+VERSION="1.0.0"
