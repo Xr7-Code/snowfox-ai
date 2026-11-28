@@ -32,7 +32,7 @@ static void prompt_api_key(void) {
     
     if (strcmp(key, "q") != 0 && strlen(key) > 0) {
         config_save_api_key(key);
-        strncpy(api_key_buf, key, sizeof(api_key_buf) - 1);
+        snprintf(api_key_buf, sizeof(api_key_buf), "%s", key);
         ui_set_status("API Key saved.");
     } else {
         ui_set_status("Cancelled.");
