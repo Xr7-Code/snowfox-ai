@@ -1,4 +1,3 @@
-// gemini.c (Grundgerüst – Streaming-Callback-Logik muss ergänzt werden)
 #include <curl/curl.h>
 #include <stdio.h>
 #include <string.h>
@@ -20,7 +19,6 @@ static size_t write_cb(void *ptr, size_t size, size_t nmemb, void *userdata) {
     sb->len += total;
     sb->data[sb->len] = '\0';
 
-    // Zeilenweise parsen: SSE-Zeilen beginnen mit "data: "
     char *line = sb->data;
     char *nl;
     while ((nl = strchr(line, '\n')) != NULL) {
@@ -45,7 +43,6 @@ static size_t write_cb(void *ptr, size_t size, size_t nmemb, void *userdata) {
         }
         line = nl + 1;
     }
-    // Rest für nächsten Callback aufheben
     size_t rest = sb->len - (line - sb->data);
     memmove(sb->data, line, rest);
     sb->len = rest;
@@ -54,6 +51,11 @@ static size_t write_cb(void *ptr, size_t size, size_t nmemb, void *userdata) {
 }
 
 int gemini_stream_chat(const char *api_key, const char *prompt, chunk_cb on_chunk) {
+    if (!api_key || strlen(api_key) == 0) {
+        on_chunk("\n[Error: No API Key set. Type /providers to set one.]\n");
+        return -1;
+    }
+
     CURL *curl = curl_easy_init();
     if (!curl) return -1;
 
@@ -62,13 +64,17 @@ int gemini_stream_chat(const char *api_key, const char *prompt, chunk_cb on_chun
         "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:streamGenerateContent?alt=sse&key=%s",
         api_key);
 
-    // Request-Body bauen
+    // Build proper Gemini JSON body
     cJSON *root = cJSON_CreateObject();
     cJSON *contents = cJSON_AddArrayToObject(root, "contents");
+    
     cJSON *c0 = cJSON_CreateObject();
+    cJSON_AddStringToObject(c0, "role", "user");
+    
     cJSON *parts = cJSON_AddArrayToObject(c0, "parts");
     cJSON *p0 = cJSON_CreateObject();
     cJSON_AddStringToObject(p0, "text", prompt);
+    
     cJSON_AddItemToArray(parts, p0);
     cJSON_AddItemToArray(contents, c0);
     char *body = cJSON_PrintUnformatted(root);
@@ -89,11 +95,9 @@ int gemini_stream_chat(const char *api_key, const char *prompt, chunk_cb on_chun
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http_code);
 
     if (res != CURLE_OK) {
-        fprintf(stderr, "curl error: %s\n", curl_easy_strerror(res));
-    }
-    if (http_code == 429) {
-        // TODO: exponentielles Backoff einbauen
-        fprintf(stderr, "Rate Limit erreicht (429) – warte und versuche erneut.\n");
+        on_chunk("\n[Network error]");
+    } else if (http_code != 200) {
+        on_chunk("\n[API Error: Check your API key or rate limits]");
     }
 
     free(body);
