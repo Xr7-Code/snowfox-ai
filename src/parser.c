@@ -18,17 +18,7 @@ ParsedCommand parse_ai_response(const char *text) {
         }
         return cmd;
     }
-    // run ohne Quotes: "run ls -la" → alles nach "run " ist der Befehl
-    p = strstr(text, "run ");
-    if (p) {
-        p += 4;
-        while (*p == ' ') p++;
-        if (*p && *p != '\'' && *p != '\n') {
-            cmd.type = CMD_RUN;
-            cmd.arg = strdup(p);
-        }
-        return cmd;
-    }
+    /* Kein Fallback ohne Quotes — zu fehleranfällig */
 
     // Muster: create-canvas mode:TYPE 'INHALT' oder ohne Quotes
     p = strstr(text, "create-canvas mode:");
