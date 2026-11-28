@@ -20,6 +20,9 @@ struct StreamBuf {
     /* accumulate the full AI reply for history */
     char *reply;
     size_t reply_len;
+    /* accumulate raw bytes for error reporting */
+    char *raw;
+    size_t raw_len;
 };
 
 struct MemoryBuf {
@@ -60,6 +63,13 @@ void gemini_context_free(GeminiContext *ctx) {
 static size_t write_cb(void *ptr, size_t size, size_t nmemb, void *userdata) {
     struct StreamBuf *sb = userdata;
     size_t total = size * nmemb;
+
+    /* keep a full raw copy for error reporting */
+    sb->raw = realloc(sb->raw, sb->raw_len + total + 1);
+    memcpy(sb->raw + sb->raw_len, ptr, total);
+    sb->raw_len += total;
+    sb->raw[sb->raw_len] = '\0';
+
     sb->data = realloc(sb->data, sb->len + total + 1);
     memcpy(sb->data + sb->len, ptr, total);
     sb->len += total;
@@ -163,7 +173,7 @@ int gemini_stream_chat(const char *api_key, const char *model,
     char *body = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
 
-    struct StreamBuf sb = {NULL, 0, on_chunk, NULL, 0};
+    struct StreamBuf sb = {NULL, 0, on_chunk, NULL, 0, NULL, 0};
 
     struct curl_slist *hdrs = NULL;
     hdrs = curl_slist_append(hdrs, "Content-Type: application/json");
@@ -184,11 +194,22 @@ int gemini_stream_chat(const char *api_key, const char *model,
     int ok = (res == CURLE_OK && http_code == 200);
 
     if (!ok) {
-        if (res != CURLE_OK)
-            on_chunk("\n[Network error]\n");
-        else {
-            on_chunk("\n[API Error]: ");
-            if (sb.data) on_chunk(sb.data);
+        if (res != CURLE_OK) {
+            char errmsg[128];
+            snprintf(errmsg, sizeof(errmsg), "\n[Network error: %s]\n", curl_easy_strerror(res));
+            on_chunk(errmsg);
+        } else {
+            char errhdr[64];
+            snprintf(errhdr, sizeof(errhdr), "\n[API Error HTTP %ld]: ", http_code);
+            on_chunk(errhdr);
+            /* show first 400 chars of raw response (the actual JSON error message) */
+            if (sb.raw && sb.raw_len > 0) {
+                char excerpt[401];
+                size_t show = sb.raw_len < 400 ? sb.raw_len : 400;
+                memcpy(excerpt, sb.raw, show);
+                excerpt[show] = '\0';
+                on_chunk(excerpt);
+            }
             on_chunk("\n");
         }
         /* remove the user turn we just added since request failed */
@@ -204,6 +225,7 @@ int gemini_stream_chat(const char *api_key, const char *model,
     free(body);
     free(sb.data);
     free(sb.reply);
+    free(sb.raw);
     curl_slist_free_all(hdrs);
     curl_easy_cleanup(curl);
     return ok ? 0 : -1;
