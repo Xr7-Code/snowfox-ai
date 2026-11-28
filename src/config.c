@@ -87,7 +87,7 @@ void config_get_model(char *buf, size_t max_len) {
     get_config_value("model", buf, max_len);
     if (strlen(buf) == 0) {
         // Fallback, falls noch kein Modell ausgewählt wurde
-        snprintf(buf, max_len, "gemini-1.5-flash");
+        snprintf(buf, max_len, "gemini-3.5-flash-lite");
     }
 }
 
