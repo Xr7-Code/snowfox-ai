@@ -1,23 +1,20 @@
 #include <locale.h>
-#include <stdio.h>
 #include <stdlib.h>
-#include <ncurses.h>
-#include "ui.h"
-#include "gemini.h"
-#include "parser.h"
+#include <curl/curl.h>
+
 #include "config.h"
+#include "ui.h"
 
 int main(void) {
     setlocale(LC_ALL, "");
+    curl_global_init(CURL_GLOBAL_DEFAULT);
 
-    char api_key[256];
-    char model[64];
-    
-    config_get_api_key(api_key, sizeof(api_key));
-    config_get_model(model, sizeof(model));
-
+    config_init();
     ui_init();
-    ui_loop(api_key, model);
+    ui_loop();
     ui_cleanup();
+    config_shutdown();
+
+    curl_global_cleanup();
     return 0;
 }
