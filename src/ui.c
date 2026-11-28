@@ -35,13 +35,15 @@ static void prompt_api_key(void) {
             if (idx > 0) {
                 idx--;
                 key[idx] = '\0';
-                mvwprintw(popup, 3, 4, "%s ", key);
+                // Komplette Zeile neu zeichnen, um Geisterzeichen zu vermeiden
+                mvwprintw(popup, 3, 4, "%-50s", key);
                 wmove(popup, 3, 4 + idx);
             }
         } else if (ch >= 32 && ch < 127 && idx < (int)sizeof(key) - 1) {
             key[idx++] = (char)ch;
             key[idx] = '\0';
-            mvwprintw(popup, 3, 4, "%s", key);
+            mvwprintw(popup, 3, 4, "%-50s", key);
+            wmove(popup, 3, 4 + idx);
         }
         wrefresh(popup);
     }
@@ -55,7 +57,7 @@ static void prompt_api_key(void) {
     }
     
     delwin(popup);
-    touchwin(stdscr);
+    clearok(curscr, TRUE);
     wrefresh(stdscr);
 }
 
@@ -103,7 +105,7 @@ static void prompt_model_selection(void) {
     }
     
     delwin(popup);
-    touchwin(stdscr);
+    clearok(curscr, TRUE);
     wrefresh(stdscr);
 }
 
@@ -112,7 +114,9 @@ void ui_init(void) {
     cbreak();
     noecho();
     keypad(stdscr, TRUE);
-    curs_set(0);
+    
+    curs_set(1); // Cursor sichtbar machen!
+    
     start_color();
     use_default_colors();
     init_pair(1, COLOR_CYAN, -1);
@@ -164,11 +168,12 @@ void ui_loop(const char *initial_api_key, const char *initial_model) {
     wrefresh(chat_win);
 
     while (1) {
-        werase(input_win);
+        // wclear löscht das Fenster komplett, clearok erzwingt physisches Neuzeichnen
+        wclear(input_win);
         box(input_win, 0, 0);
         mvwprintw(input_win, 1, 2, "> %s", input);
-        wrefresh(input_win);
-        wmove(input_win, 1, 4 + idx);
+        wmove(input_win, 1, 4 + idx); // Cursor an die richtige Stelle
+        clearok(input_win, TRUE);
         wrefresh(input_win);
 
         int ch = wgetch(input_win);
@@ -187,14 +192,12 @@ void ui_loop(const char *initial_api_key, const char *initial_model) {
                 idx = 0; input[0] = '\0';
                 werase(input_win); wrefresh(input_win);
                 prompt_api_key();
-                touchwin(input_win); wrefresh(input_win);
                 continue;
             }
             if (strcmp(input, "/models") == 0) {
                 idx = 0; input[0] = '\0';
                 werase(input_win); wrefresh(input_win);
                 prompt_model_selection();
-                touchwin(input_win); wrefresh(input_win);
                 continue;
             }
 
@@ -212,12 +215,14 @@ void ui_loop(const char *initial_api_key, const char *initial_model) {
             ui_set_status("Ready");
             
             idx = 0; input[0] = '\0';
-            werase(input_win); wrefresh(input_win);
             
         } else if (ch == KEY_BACKSPACE || ch == 127 || ch == 8) {
-            if (idx > 0) input[idx--] = '\0';
+            if (idx > 0) {
+                input[--idx] = '\0';
+            }
         } else if (ch >= 32 && ch < 127 && idx < (int)sizeof(input) - 1) {
             input[idx++] = (char)ch;
+            input[idx] = '\0'; // Wichtig für saubere Anzeige
         }
     }
 }
