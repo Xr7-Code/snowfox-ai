@@ -5,15 +5,13 @@
 #include "ui.h"
 #include "gemini.h"
 #include "parser.h"
+#include "config.h"
 
 int main(void) {
     setlocale(LC_ALL, "");
 
-    const char *api_key = getenv("GEMINI_API_KEY");
-    if (!api_key) {
-        fprintf(stderr, "GEMINI_API_KEY nicht gesetzt\n");
-        return 1;
-    }
+    char api_key[256];
+    config_get_api_key(api_key, sizeof(api_key));
 
     ui_init();
     ui_loop(api_key);
