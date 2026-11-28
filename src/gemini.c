@@ -80,8 +80,8 @@ int gemini_stream_chat(const char *api_key, const char *model, const char *promp
 
     char url[512];
     snprintf(url, sizeof(url),
-        "https://generativelanguage.googleapis.com/v1beta/models/%s:streamGenerateContent?alt=sse&key=%s",
-        model, api_key);
+        "https://generativelanguage.googleapis.com/v1beta/models/%s:streamGenerateContent?alt=sse",
+        model);
 
     cJSON *root = cJSON_CreateObject();
     cJSON *contents = cJSON_AddArrayToObject(root, "contents");
@@ -95,8 +95,13 @@ int gemini_stream_chat(const char *api_key, const char *model, const char *promp
     char *body = cJSON_PrintUnformatted(root);
 
     struct StreamBuf sb = {NULL, 0, on_chunk};
+    
+    // Headers: Content-Type und x-goog-api-key
     struct curl_slist *hdrs = NULL;
     hdrs = curl_slist_append(hdrs, "Content-Type: application/json");
+    char auth_hdr[512];
+    snprintf(auth_hdr, sizeof(auth_hdr), "x-goog-api-key: %s", api_key);
+    hdrs = curl_slist_append(hdrs, auth_hdr);
 
     curl_easy_setopt(curl, CURLOPT_URL, url);
     curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body);
@@ -130,12 +135,18 @@ int gemini_list_models(const char *api_key, char models[][64], int max_models) {
     CURL *curl = curl_easy_init();
     if (!curl) return 0;
 
-    char url[512];
-    snprintf(url, sizeof(url),
-        "https://generativelanguage.googleapis.com/v1beta/models?key=%s", api_key);
+    char url[512] = "https://generativelanguage.googleapis.com/v1beta/models";
 
     struct MemoryBuf mb = {NULL, 0};
+    
+    // Header mit x-goog-api-key
+    struct curl_slist *hdrs = NULL;
+    char auth_hdr[512];
+    snprintf(auth_hdr, sizeof(auth_hdr), "x-goog-api-key: %s", api_key);
+    hdrs = curl_slist_append(hdrs, auth_hdr);
+
     curl_easy_setopt(curl, CURLOPT_URL, url);
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, hdrs);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_memory_cb);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &mb);
 
@@ -164,7 +175,6 @@ int gemini_list_models(const char *api_key, char models[][64], int max_models) {
                             }
                         }
                         if (supports_gen && count < max_models) {
-                            // name enthält "models/gemini-...", wir wollen nur den Teil nach dem Slash
                             const char *m_name = strchr(name->valuestring, '/');
                             if (m_name) m_name++;
                             else m_name = name->valuestring;
@@ -178,8 +188,13 @@ int gemini_list_models(const char *api_key, char models[][64], int max_models) {
             }
             cJSON_Delete(root);
         }
+    } else if (res == CURLE_OK && http_code != 200 && mb.data) {
+        // Debug-Ausgabe bei API-Fehler (kann später auskommentiert werden)
+        // fprintf(stderr, "Model List Error: %s\n", mb.data);
     }
+    
     free(mb.data);
+    curl_slist_free_all(hdrs);
     curl_easy_cleanup(curl);
     return count;
 }
