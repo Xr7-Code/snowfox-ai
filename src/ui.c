@@ -231,10 +231,13 @@ static void prompt_api_key(void) {
 
 static void prompt_model_selection(void) {
     char models[32][64];
-    int count = gemini_list_models(api_key_buf, models, 32);
+    char api_err[256] = {0};
+    int count = gemini_list_models(api_key_buf, models, 32, api_err, sizeof(api_err));
 
     if (count == 0) {
-        ui_set_status("No models found (check API key).");
+        char msg[320];
+        snprintf(msg, sizeof(msg), "No models found: %s", api_err[0] ? api_err : "unknown error");
+        ui_set_status(msg);
         return;
     }
 
@@ -245,7 +248,10 @@ static void prompt_model_selection(void) {
     WINDOW *popup = newwin(h, w, y, x);
     box(popup, 0, 0);
     keypad(popup, TRUE);
-    mvwprintw(popup, 1, 2, "Select a model (Up/Down, Enter):");
+    if (api_err[0])
+        mvwprintw(popup, 1, 2, "%.56s", api_err);
+    else
+        mvwprintw(popup, 1, 2, "Select a model (Up/Down, Enter):");
 
     int highlight = 0, ch;
     while (1) {

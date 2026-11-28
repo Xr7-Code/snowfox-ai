@@ -25,6 +25,8 @@ int gemini_stream_chat(const char *api_key, const char *model,
                        GeminiContext *ctx, const char *prompt,
                        chunk_cb on_chunk);
 
-int gemini_list_models(const char *api_key, char models[][64], int max_models);
+/* err_buf receives a human-readable error/notice; pass NULL to ignore */
+int gemini_list_models(const char *api_key, char models[][64], int max_models,
+                       char *err_buf, size_t err_buf_len);
 
 #endif

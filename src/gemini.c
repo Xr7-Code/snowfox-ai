@@ -209,9 +209,34 @@ int gemini_stream_chat(const char *api_key, const char *model,
     return ok ? 0 : -1;
 }
 
+/* ── Hardcoded fallback model list (current as of Nov 2026) ─────────────── */
+static const char *FALLBACK_MODELS[] = {
+    "gemini-4-hydrogen",
+    "gemini-4-neon",
+    "gemini-4-carbon",
+    "gemini-3.5-flash-lite",
+    "gemini-2.5-pro",
+    "gemini-2.5-flash",
+    "gemini-2.5-flash-lite",
+    NULL
+};
+
 /* ── gemini_list_models ─────────────────────────────────────────────────── */
-int gemini_list_models(const char *api_key, char models[][64], int max_models) {
-    if (!api_key || strlen(api_key) == 0) return 0;
+int gemini_list_models(const char *api_key, char models[][64], int max_models,
+                       char *err_buf, size_t err_buf_len) {
+    if (err_buf && err_buf_len > 0) err_buf[0] = '\0';
+
+    /* No API key → return hardcoded list so the user can at least pick */
+    if (!api_key || strlen(api_key) == 0) {
+        int count = 0;
+        for (int i = 0; FALLBACK_MODELS[i] && count < max_models; i++) {
+            strncpy(models[count], FALLBACK_MODELS[i], 63);
+            models[count][63] = '\0';
+            count++;
+        }
+        if (err_buf) snprintf(err_buf, err_buf_len, "No API key — showing built-in list");
+        return count;
+    }
 
     CURL *curl = curl_easy_init();
     if (!curl) return 0;
@@ -234,7 +259,17 @@ int gemini_list_models(const char *api_key, char models[][64], int max_models) {
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http_code);
 
     int count = 0;
-    if (res == CURLE_OK && http_code == 200 && mb.data) {
+
+    if (res != CURLE_OK) {
+        if (err_buf) snprintf(err_buf, err_buf_len, "Network error: %s", curl_easy_strerror(res));
+    } else if (http_code != 200) {
+        /* API error — surface first 200 chars of body so user sees why */
+        if (err_buf && mb.data) {
+            snprintf(err_buf, err_buf_len, "API error %ld: %.200s", http_code, mb.data);
+        } else if (err_buf) {
+            snprintf(err_buf, err_buf_len, "API error HTTP %ld", http_code);
+        }
+    } else if (mb.data) {
         cJSON *root = cJSON_Parse(mb.data);
         if (root) {
             cJSON *arr = cJSON_GetObjectItem(root, "models");
@@ -264,6 +299,17 @@ int gemini_list_models(const char *api_key, char models[][64], int max_models) {
             }
             cJSON_Delete(root);
         }
+    }
+
+    /* If API returned nothing useful, fall back to built-in list */
+    if (count == 0) {
+        for (int i = 0; FALLBACK_MODELS[i] && count < max_models; i++) {
+            strncpy(models[count], FALLBACK_MODELS[i], 63);
+            models[count][63] = '\0';
+            count++;
+        }
+        if (err_buf && err_buf[0] == '\0')
+            snprintf(err_buf, err_buf_len, "API returned empty list — showing built-in models");
     }
 
     free(mb.data);
