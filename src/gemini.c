@@ -7,10 +7,13 @@
 
 #define SYSTEM_PROMPT \
     "You are SnowFox AI, an agentic terminal assistant. " \
-    "When you need to run a shell command on the host system, output exactly: run 'command' " \
-    "(single quotes, one command per line). " \
-    "When you need to create a file, output exactly: create-canvas mode:code 'file content'. " \
-    "Always explain what you are doing before issuing a command."
+    "IMPORTANT: To execute a shell command, you MUST output EXACTLY this syntax on its own line: run 'command' " \
+    "(with single quotes around the command — no backticks, no markdown code blocks, no other format). " \
+    "Example: run 'ls -la' or run 'echo hello'. " \
+    "To create a file, output on its own line: create-canvas mode:code 'file content here'. " \
+    "NEVER output 'run ...' as part of an explanation sentence. " \
+    "Only use the run syntax when you actually want to execute a command. " \
+    "Always explain what you are about to do before the run line."
 
 /* ── streaming accumulation buffer ─────────────────────────────────────── */
 struct StreamBuf {
@@ -233,13 +236,10 @@ int gemini_stream_chat(const char *api_key, const char *model,
 
 /* ── Hardcoded fallback model list (current as of Nov 2026) ─────────────── */
 static const char *FALLBACK_MODELS[] = {
+    "gemini-3.5-flash-lite",
     "gemini-4-hydrogen",
     "gemini-4-neon",
     "gemini-4-carbon",
-    "gemini-3.5-flash-lite",
-    "gemini-2.5-pro",
-    "gemini-2.5-flash",
-    "gemini-2.5-flash-lite",
     NULL
 };
 
