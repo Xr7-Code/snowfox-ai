@@ -2,6 +2,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
+#include <time.h>
 #include "ui.h"
 #include "parser.h"
 #include "gemini.h"
@@ -90,17 +91,33 @@ static void exec_and_followup(const char *cmd) {
         return;
     }
 
-    /* collect output */
+    /* collect output, strip ANSI escape sequences */
     char out_buf[8192] = {0};
     size_t out_len = 0;
     char line[512];
     while (fgets(line, sizeof(line), fp) && out_len < sizeof(out_buf) - 1) {
-        wprintw(chat_win, "%s", line);
-        wrefresh(chat_win);
-        size_t ll = strlen(line);
-        if (out_len + ll < sizeof(out_buf) - 1) {
-            memcpy(out_buf + out_len, line, ll);
-            out_len += ll;
+        /* strip ANSI escapes: ESC [ ... m/J/H/etc */
+        char clean[512];
+        size_t ci = 0;
+        for (size_t li = 0; line[li] && ci < sizeof(clean) - 1; li++) {
+            if ((unsigned char)line[li] == 0x1b && line[li+1] == '[') {
+                li += 2; /* skip ESC [ */
+                while (line[li] && !((line[li] >= 'A' && line[li] <= 'Z') ||
+                                     (line[li] >= 'a' && line[li] <= 'z')))
+                    li++; /* skip params */
+                /* li now points at the final letter — the for loop will li++ past it */
+            } else {
+                clean[ci++] = line[li];
+            }
+        }
+        clean[ci] = '\0';
+        if (ci > 0) {
+            wprintw(chat_win, "%s", clean);
+            wrefresh(chat_win);
+            if (out_len + ci < sizeof(out_buf) - 1) {
+                memcpy(out_buf + out_len, clean, ci);
+                out_len += ci;
+            }
         }
     }
     out_buf[out_len] = '\0';
@@ -125,18 +142,33 @@ static void exec_and_followup(const char *cmd) {
     ui_set_status("Ready");
 }
 
-/* ── create-canvas: write content to a temp file and show path ──────────── */
+/* ── create-canvas: write content to ~/snowfox_<n>.<ext> ────────────────── */
 static void handle_canvas(const char *mode, const char *content) {
-    (void)mode; /* future: use mode to pick extension */
-    char path[256];
-    snprintf(path, sizeof(path), "/tmp/snowfox_canvas_%ld.txt", (long)rand());
+    /* pick extension from mode */
+    const char *ext = "txt";
+    if (mode) {
+        if (strcmp(mode, "code") == 0 || strcmp(mode, "c") == 0) ext = "c";
+        else if (strcmp(mode, "python") == 0 || strcmp(mode, "py") == 0) ext = "py";
+        else if (strcmp(mode, "sh") == 0 || strcmp(mode, "bash") == 0) ext = "sh";
+        else if (strcmp(mode, "html") == 0) ext = "html";
+        else if (strcmp(mode, "json") == 0) ext = "json";
+        else if (strcmp(mode, "md") == 0 || strcmp(mode, "markdown") == 0) ext = "md";
+    }
+
+    const char *home = getenv("HOME");
+    char path[512];
+    if (home)
+        snprintf(path, sizeof(path), "%s/snowfox_canvas_%ld.%s", home, (long)time(NULL), ext);
+    else
+        snprintf(path, sizeof(path), "/tmp/snowfox_canvas_%ld.%s", (long)time(NULL), ext);
+
     FILE *f = fopen(path, "w");
     if (f) {
         fputs(content, f);
         fclose(f);
         wprintw(chat_win, "\n[Canvas created: %s]\n\n", path);
     } else {
-        wprintw(chat_win, "\n[Canvas: could not create file]\n\n");
+        wprintw(chat_win, "\n[Canvas: could not create file at %s]\n\n", path);
     }
     wrefresh(chat_win);
 }
