@@ -24,11 +24,11 @@ need_deps() {
 install_deps() {
     if command -v apt-get >/dev/null 2>&1; then
         apt-get update -qq
-        # libncurses-dev is the current name; fall back to the old one.
-        apt-get install -y build-essential pkg-config libcurl4-openssl-dev \
-            libncurses-dev 2>/dev/null ||
-        apt-get install -y build-essential pkg-config libcurl4-openssl-dev \
-            libncursesw5-dev
+        # Visible install — no hidden failures.
+        if ! apt-get install -y build-essential pkg-config libcurl4-openssl-dev libncurses-dev; then
+            echo "Falling back to legacy package names..." >&2
+            apt-get install -y build-essential pkg-config libcurl4-openssl-dev libncursesw5-dev
+        fi
     elif command -v dnf >/dev/null 2>&1; then
         dnf install -y gcc make pkgconf-pkg-config ncurses-devel libcurl-devel
     elif command -v yum >/dev/null 2>&1; then
@@ -47,6 +47,15 @@ install_deps() {
 # ── 1. Dependencies ─────────────────────────────────────────
 if need_deps; then
     if [[ $EUID -eq 0 ]]; then
+        if [[ -t 0 && "${SNOWFOX_ASSUME_YES:-0}" != "1" ]]; then
+            # build.sh must stay standalone (no utils.sh), so prompt directly.
+            reply=""
+            read -rp "Install build dependencies (build-essential, libcurl, ncurses)? [y/N] " reply
+            case "$reply" in
+                [Yy]*) ;;
+                *) echo "Aborted by user. Install the dev packages manually, then re-run." >&2; exit 1 ;;
+            esac
+        fi
         echo "Installing build dependencies…"
         install_deps
     else
