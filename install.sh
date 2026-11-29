@@ -19,13 +19,16 @@ install -m 0755 "$SRC_DIR/snowfox-ai" "$BIN_DIR/snowfox-ai"
 echo "Installed binary: $BIN_DIR/snowfox-ai"
 
 # 3. Standard-Konfiguration beim User anlegen (überschreibt keine bestehende!)
+#    Conf-Dateien können API-Keys enthalten: strikte Rechte (600) erzwingen.
 if [[ -n "$REAL_HOME" && -d "$REAL_HOME" ]]; then
     CONF_DIR="$REAL_HOME/.config/snowfox"
     CONF_FILE="$CONF_DIR/ai.conf"
 
     mkdir -p "$CONF_DIR"
     if [[ ! -f "$CONF_FILE" ]]; then
-        cat > "$CONF_FILE" <<'EOF'
+        (
+            umask 077
+            cat > "$CONF_FILE" <<'EOF'
 # SnowFox AI configuration
 # backend: ollama | gemini
 backend = gemini
@@ -33,7 +36,10 @@ model = gemini-2.0-flash
 # api_key via GEMINI_API_KEY env var (recommended)
 # api_key =
 EOF
-        echo "Created default config: $CONF_FILE"
+        )
+        echo "Created default config: $CONF_FILE (permissions 600)"
     fi
+    # Auch bestehende Configs härten (z. B. von älteren Installationen)
+    chmod 600 "$CONF_FILE" 2>/dev/null || true
     chown -R "$REAL_USER":"$REAL_USER" "$CONF_DIR" 2>/dev/null || true
 fi
